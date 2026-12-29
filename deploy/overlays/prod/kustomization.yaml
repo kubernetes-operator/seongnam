@@ -8,11 +8,11 @@ bases:
 
 images:
   - name: registry.local.cloud:5000/os-monitor/api
-    newTag: "7371e8243124"
+    newTag: "ws-login-c0053900248c"
   - name: registry.local.cloud:5000/os-monitor/collector
     newTag: "8b57a8b"
   - name: registry.local.cloud:5000/os-monitor/dashboard
-    newTag: "7371e8243124"
+    newTag: "ws-login-c0053900248c"
 
 patches:
   - patch: |-
