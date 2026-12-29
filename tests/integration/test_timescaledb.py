@@ -44,13 +44,18 @@ async def test_insert_and_query_os_metrics():
     record = {
         "cluster_name": "test-cluster",
         "node_name": "test-node",
-        "cpu": {"cpu_usage_ratio": 55.0, "load1": 1.2, "load5": 1.0, "load15": 0.9, "load_per_core": 1.1},
-        "memory": {"memory_usage_ratio": 60.0, "memory_used_bytes": 1073741824, "memory_total_bytes": 4294967296},
-        "disk": {"disk_usage_ratio": 40.0, "disk_used_bytes": 10737418240, "disk_total_bytes": 107374182400},
-        "network": {"network_tx_bytes": 1000000, "network_rx_bytes": 2000000},
+        "cpu": {"usage_ratio": 55.0},
+        "load": {"load1": 1.2, "load5": 1.0, "load15": 0.9, "load_per_core": 1.1},
+        "memory": {"usage_ratio": 60.0, "used_bytes": 1073741824, "memory_total_bytes": 4294967296},
+        "disk": {"usage_ratio": 40.0, "disk_used_bytes": 10737418240, "disk_total_bytes": 107374182400},
+        "network": {"tx_bytes_per_sec": 1000000, "rx_bytes_per_sec": 2000000},
     }
     await insert_os_metrics(pool, [record])
     latest = await query_latest_metrics(pool, "test-cluster")
-    assert "test-node" in latest
-    assert abs(latest["test-node"]["cpu_usage_ratio"] - 55.0) < 1.0
     await close_pool()
+    row = next(item for item in latest if item["node_name"] == "test-node")
+    assert row["cpu_usage_ratio"] == pytest.approx(55.0)
+    assert row["memory_usage_ratio"] == pytest.approx(60.0)
+    assert row["disk_usage_ratio"] == pytest.approx(40.0)
+    assert row["net_rx_bytes_per_sec"] == pytest.approx(2000000)
+    assert row["load1"] == pytest.approx(1.2)

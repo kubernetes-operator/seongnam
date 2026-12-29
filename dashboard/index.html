@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="css/web-standard.css?v=0.4.0" data-web-standard="0.4.0">
 </head>
 <body>
-<header class="topbar">
+<header class="topbar" hidden>
   <h1><button type="button" id="home-link" class="home-link">OS Monitor</button></h1>
   <nav id="tabs">
     <button class="tab" data-hash="#dashboard">개요</button>
@@ -36,7 +36,7 @@
   </div>
 </header>
 
-<main id="app">
+<main id="app" hidden>
   <div id="main-content"><div class="loading">불러오는 중…</div></div>
 </main>
 
@@ -64,7 +64,7 @@
 <!-- Chart.js (게이지) — 외부 CDN -->
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js" crossorigin="anonymous"></script>
 <script>window.API_BASE_URL = ''</script>
-<script type="module" src="app.js"></script>
+<script type="module" src="app.js?v=first-login-1"></script>
 <script data-ws-auth src="web-standard-auth.js?v=0.4.0" defer></script>
 </body>
 </html>

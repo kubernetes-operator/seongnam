@@ -35,6 +35,7 @@ async function _patch(path) {
 
 export const API = {
   auth: {
+    firstChange: body => _post('/api/v1/auth/ui/password',body),
     login:  (username, password) => _post('/api/v1/auth/login', { username, password }),
     logout: ()                   => _post('/api/v1/auth/logout'),
     me:     ()                   => _get('/api/v1/auth/me'),

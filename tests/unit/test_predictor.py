@@ -37,10 +37,14 @@ def test_days_to_full_calculated(predictor, linear_ts):
     assert result["days_to_full"] > 0
 
 
-def test_insufficient_data(predictor):
+def test_single_sample_is_flat_with_very_low_confidence(predictor):
     short_ts = [{"bucket": "2026-06-01T00:00:00Z", "cpu_avg": 50.0}]
     result = predictor.predict_metric(short_ts, metric_name="cpu_usage_ratio")
-    assert result["status"] == "insufficient_data"
+    assert result['status']=='ok' and result['confidence']=='very_low'
+    assert result['forecast_7d']==result['current_value']==50.0
+
+def test_insufficient_data(predictor):
+    assert predictor.predict_metric([],metric_name='cpu_usage_ratio')['status']=='insufficient_data'
 
 
 def test_flat_trend_no_days_to_full(predictor):

@@ -1,4 +1,5 @@
-import { API } from './api.js'
+import { firstLogin } from './first-login.js'
+import { API } from './api.js?v=first-login-1'
 import { renderDashboard }   from './pages/dashboard.js'
 import { renderNodes }       from './pages/nodes.js'
 import { renderEvents }      from './pages/events.js'
@@ -22,7 +23,12 @@ const PAGES = {
 
 const loginOverlay = document.getElementById('login-overlay')
 
+function setBusinessVisible(visible) {
+  document.querySelector('header.topbar').hidden = !visible
+  document.getElementById('app').hidden = !visible
+}
 function showLogin() {
+  setBusinessVisible(false)
   loginOverlay.hidden = false
   document.getElementById('logout-btn').hidden = true
   document.getElementById('current-user').textContent = ''
@@ -33,7 +39,7 @@ function hideLogin() { loginOverlay.hidden = true }
 window.__onAuthError = () => { showLogin() }
 
 async function navigate() {
-  if (!loginOverlay.hidden) return
+  if (!loginOverlay.hidden || document.getElementById('app')?.hidden !== false) return
   let hash = location.hash || '#dashboard'
   if (allowedPages && !allowedPages.includes(hash.slice(1))) {
     hash = '#' + (allowedPages.find(p => PAGES['#' + p]) || 'settings')
@@ -69,8 +75,18 @@ async function loadClusters() {
 async function boot() {
   const me = await API.auth.me().catch(() => null)
   if (!me?.data?.username) { showLogin(); return }
+  if (me.data.mustChangePassword) {
+    window.__onAuthError = () => location.reload()
+    firstLogin(API.auth.firstChange, async () => {
+      await API.auth.logout().catch(() => {})
+      localStorage.removeItem('session_token')
+      location.reload()
+    })
+    return
+  }
   allowedPages = Array.isArray(me.data.pages) ? me.data.pages : null
   document.querySelectorAll('#tabs .tab').forEach(tab => { tab.hidden = !!allowedPages && !allowedPages.includes(tab.dataset.hash.slice(1)) })
+  setBusinessVisible(true)
   hideLogin()
   document.getElementById('current-user').textContent = '👤 ' + me.data.username
   document.getElementById('logout-btn').hidden = false

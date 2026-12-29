@@ -62,6 +62,11 @@ async def test_clusters_requires_auth(app):
 
 @pytest.mark.asyncio
 async def test_clusters_with_auth(app, mock_pool):
+    from datetime import datetime, timedelta, timezone
+    conn=mock_pool.acquire.return_value.__aenter__.return_value
+    conn.fetchrow.side_effect=[{'username':'fixture','expires_at':datetime.now(timezone.utc)+timedelta(hours=1)},
+                               {'role':'admin','pages':None}]
+    conn.fetchval.return_value=False
     with patch("db.queries.query_clusters", new=AsyncMock(return_value=[])):
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test",
                                headers={"Authorization": "Bearer test-key"}) as client:

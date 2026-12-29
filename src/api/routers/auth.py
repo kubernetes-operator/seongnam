@@ -22,11 +22,8 @@ class ChangePasswordRequest(BaseModel):
 
 @router.post("/login")
 async def login(body: LoginRequest, pool=Depends(get_pool)):
-    from api.auth import verify_user, create_session
-    if not await verify_user(pool, body.username, body.password):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
-                            detail="사용자명 또는 비밀번호가 올바르지 않습니다")
-    token = await create_session(pool, body.username)
+    from api.auth import login_session
+    token=await login_session(pool,body.username,body.password)
     return ApiResponse.ok({"token": token, "username": body.username})
 
 

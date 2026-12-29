@@ -195,9 +195,8 @@ kubectl create secret generic os-monitor-db-secret -n os-monitor \
   --from-literal=POSTGRES_PASSWORD=<password>
 kubectl create secret generic os-monitor-api-secret -n os-monitor \
   --from-literal=API_KEY=<key>
-# 참고: 사용자 인증은 로그인(사용자명+비밀번호)으로 처리되며 기본 admin/password 가 자동 시드된다.
-#       위 API_KEY 는 레거시 항목(현재 인증에는 사용되지 않음). 기본 관리자 계정을 바꾸려면
-#       배포 시 ADMIN_USERNAME/ADMIN_PASSWORD env 를 주거나, 로그인 후 설정 탭에서 변경한다.
+# 최초 설정은 접근을 제한한 상태에서 진행한다. 신규 로컬 관리자는 비밀번호 변경 후 다시 로그인한다.
+# API_KEY는 레거시 설정이며 사용자 로그인에는 사용하지 않는다.
 
 # 이미지 빌드·push (아래 CI/CD 참고 — 이 서버에서 수동 빌드)
 bash scripts/build-push-images.sh
@@ -247,3 +246,36 @@ docker push registry.local.cloud:5000/os-monitor/dashboard:$SHA
 | 2026-11-23 | **보안 정비** — 수집기의 노드 SSH 보완 수집 제거(`os_ssh`, asyncssh 삭제) → 코어 수·inode·uptime·프로세스 수를 Prometheus 지표로 대체하고 `os_metrics.inode_usage_ratio`/`uptime_sec` 컬럼 추가. 시크릿 GitOps 편입용 **Sealed Secrets** 구성(`deploy/sealed-secrets/`, `scripts/seal-secrets.sh`) 및 GitHub 토큰 교체 절차(`docs/security.md`) 추가. |
 
 > 하네스(에이전트/스킬) 구성 변경 이력은 `CLAUDE.md`의 변경 이력 표를 참고.
+
+
+<!-- ai-standard:2026-12-22 -->
+## 최초 로그인과 개발 기준
+
+대시보드는 변경 양식만 표시하고 API는 로그와 지표 조회를 차단한다. API와 대시보드를 함께 갱신하며 수집기와 기존 PostgreSQL 데이터는 유지한다.
+
+비밀번호 변경 전에는 일반 화면을 열 수 없고 보호된 업무 API는 HTTP 403을 반환한다. 새로고침하거나 로그아웃해도 변경 의무는 유지된다. 변경이 끝나면 새 비밀번호로 다시 로그인한다. 기존 사용자의 비밀번호는 유지한다.
+
+격리 환경에서 `bash /ai/web-standard/tests/first_login_services/run.sh`로 접근 제한을 점검한다. 브라우저 회귀 검사에는 같은 디렉터리의 `browser_e2e.cjs`를 사용한다.
+
+### 개발 기준
+
+개발 경로는 `/ai/seongnam`이다. 과거 문서의 초기화·배포 절차와 차이가 있으면 아래 내용을 신규 개발 목표로 삼되 기존 운영 설정은 유지한다. 상세 기준은 /ai/DEVELOPMENT-STANDARD.md, 조사 근거는 /ai/PROJECT-GAP-ANALYSIS.md를 참조한다.
+
+- 개발 파일은 /ai 아래 해당 프로젝트의 기존 경로에서 관리한다. 별칭·remote를 대조해 중복 체크아웃을 만들지 않는다.
+- Kubernetes 배포 단위에 Helm Chart와 환경별 values를 제공한다. 추가 구성과 일반 앱은 Argo CD로 관리하고 Chart·values·Application·ApplicationSet 등 배포 원본은 Gitea에서 버전 관리한다.
+- 접근이 제한된 초기 설정 환경에서만 신규 로컬 관리자를 공통 초기 정책에 따라 생성한다. 기존 계정·비밀번호를 재설정하지 않는다. 최초 로그인 시 변경을 강제하고 완료 전 일반 화면 및 업무 API를 서버에서 차단한다. 외부 IdP 전용 서비스에 별도 로컬 계정을 만들지 않는다.
+- 웹은 /ai/web-standard의 메뉴·로그인·로그아웃·계정 관리·비밀번호 변경·테마를 재사용한다. 공통 기능을 개별 구현하거나 생성물을 직접 수정하지 않는다.
+- 실제 인증정보는 문서·소스·로그·values에 남기지 않는다. 기존 이력과 보안 제약을 유지한다. 이 표준은 배포나 계정 변경의 실행 승인이 아니다.
+
+### 현재 구현과 미완료 작업
+
+클러스터 노드의 기반 OS 관측 — OS 지표 수집·분석·예측, 대시보드 및 이벤트 조회. 초기 OS 수집 이후 SSH 의존 제거·Prometheus 지표 보완·좀비 프로세스 0 처리 수정.
+
+Helm 미적용 · Argo CD 자동 동기화 · Gitea 미적용 · 최초 로그인 변경 강제 구현 · Web Standard 적용 완료
+
+- [ ] 수집기·API·대시보드 설정을 분리하고 변경 전 로그·지표 조회 차단과 0·결측값 구분을 회귀 검사한다.
+- [x] 신규 로컬 계정의 변경 의무, 변경 전 접근 차단, 변경 후 재로그인을 격리 환경에서 검증했다.
+- [ ] deploy/helm에서 앱 차트를 완성하고 환경별 렌더 결과와 기존 배포의 동등성을 검사한다.
+- [ ] 승인된 Gitea에 배포 원본을 버전 관리하고 deploy/argocd의 소스·revision·values를 연결해 렌더 및 동기화 차이를 검증한다.
+- [ ] 공통 UI 갱신 후 계정·페이지 권한 및 테마 회귀를 확인한다.
+<!-- /ai-standard -->

@@ -42,6 +42,11 @@ async def verify_session(request: Request, credentials: HTTPAuthorizationCredent
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="인증이 필요합니다. 로그인하세요.",
         )
+    from api.auth import pending
+    if await pending(pool,user) and (request.method,request.url.path) not in {
+        ('GET','/api/v1/auth/me'),('GET','/api/v1/auth/ui/session'),('POST','/api/v1/auth/ui/password')
+    }:
+        raise HTTPException(403,'PASSWORD_CHANGE_REQUIRED')
     from api.access import get_access, check_access
     check_access(await get_access(pool,user),request.url.path,request.method)
     return user

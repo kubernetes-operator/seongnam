@@ -28,14 +28,33 @@ def _hash(password: str, salt_hex: str) -> str:
 async def ensure_seed(pool) -> None:
     """users 테이블이 비어 있으면 기본 관리자 시드(멱등)."""
     async with pool.acquire() as conn:
-        n = await conn.fetchval("SELECT count(*) FROM users")
-        if n and n > 0:
-            return
-        salt = secrets.token_bytes(16).hex()
-        await conn.execute(
-            "INSERT INTO users (username, password_hash, salt) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
-            DEFAULT_USERNAME, _hash(DEFAULT_PASSWORD, salt), salt,
-        )
+        async with conn.transaction():
+            await conn.execute('CREATE TABLE IF NOT EXISTS ws_first_login(username TEXT PRIMARY KEY REFERENCES users(username) ON DELETE CASCADE)')
+            if await conn.fetchval('SELECT count(*) FROM users'):
+                return
+            salt = secrets.token_bytes(16).hex()
+            created = await conn.fetchval(
+                'INSERT INTO users (username,password_hash,salt) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING username',
+                DEFAULT_USERNAME, _hash(DEFAULT_PASSWORD,salt), salt)
+            if created:
+                await conn.execute('INSERT INTO ws_first_login VALUES ($1)',created)
+
+
+async def pending(pool,username):
+    async with pool.acquire() as conn:
+        return await conn.fetchval('SELECT EXISTS(SELECT 1 FROM ws_first_login WHERE username=$1)',username)
+
+
+async def login_session(pool,username,password):
+    async with pool.acquire() as conn, conn.transaction():
+        row=await conn.fetchrow('SELECT password_hash,salt FROM users WHERE username=$1 FOR UPDATE',username)
+        digest=_hash(password,row['salt'] if row else '00'*16)
+        if not row or not secrets.compare_digest(digest,row['password_hash']):
+            raise HTTPException(401,'사용자명 또는 비밀번호가 올바르지 않습니다')
+        token=secrets.token_urlsafe(32)
+        await conn.execute('INSERT INTO sessions(token,username,expires_at) VALUES($1,$2,$3)',
+                           token,username,datetime.now(timezone.utc)+SESSION_TTL)
+        return token
 
 
 async def verify_user(pool, username: str, password: str) -> bool:
@@ -78,14 +97,13 @@ async def delete_session(pool, token: str) -> None:
 
 
 async def change_password(pool, username: str, current: str, new: str) -> None:
-    if not await verify_user(pool, username, current):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="현재 비밀번호가 올바르지 않습니다")
-    if len(new) < MIN_PASSWORD_LEN:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
-                            detail=f"비밀번호는 {MIN_PASSWORD_LEN}자 이상이어야 합니다")
-    salt = secrets.token_bytes(16).hex()
-    async with pool.acquire() as conn:
-        await conn.execute("UPDATE users SET password_hash = $1, salt = $2 WHERE username = $3",
-                           _hash(new, salt), salt, username)
-        # 비밀번호 변경 시 기존 세션 전부 무효화
-        await conn.execute("DELETE FROM sessions WHERE username = $1", username)
+    if new==current or len(new)<MIN_PASSWORD_LEN:
+        raise HTTPException(400,'8자 이상의 다른 비밀번호를 입력하세요')
+    async with pool.acquire() as conn, conn.transaction():
+        row=await conn.fetchrow('SELECT password_hash,salt FROM users WHERE username=$1 FOR UPDATE',username)
+        if not row or not secrets.compare_digest(_hash(current,row['salt']),row['password_hash']):
+            raise HTTPException(401,'현재 비밀번호가 올바르지 않습니다')
+        salt=secrets.token_bytes(16).hex()
+        await conn.execute('UPDATE users SET password_hash=$1,salt=$2 WHERE username=$3',_hash(new,salt),salt,username)
+        await conn.execute('DELETE FROM sessions WHERE username=$1',username)
+        await conn.execute('DELETE FROM ws_first_login WHERE username=$1',username)

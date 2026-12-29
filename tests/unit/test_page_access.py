@@ -29,6 +29,7 @@ async def db(monkeypatch):
     async with pool.acquire() as c:
         await c.execute("CREATE TABLE users(username TEXT PRIMARY KEY,password_hash TEXT NOT NULL,salt TEXT NOT NULL); CREATE TABLE sessions(token TEXT PRIMARY KEY,username TEXT REFERENCES users(username) ON DELETE CASCADE,expires_at TIMESTAMPTZ NOT NULL)")
         await c.execute('INSERT INTO users VALUES($1,$2,$3)','existing-admin',auth._hash('existing-test-password','11'*16),'11'*16)
+    await auth.ensure_seed(pool)
     await access.migrate(pool)
     try: yield pool
     finally:
@@ -69,6 +70,11 @@ async def test_http_creation_grants_and_fresh_revocation(db,client):
     h=await headers(db)
     response=await client.post('/api/v1/auth/ui/users',headers=h,json={'username':'restricted','password':'test-password-123','pages':['logs']})
     assert response.status_code==200,response.text
+    vh=await headers(db,'restricted')
+    assert (await client.get('/api/v1/logs',headers=vh)).status_code==403
+    change={'current_password':'test-password-123','new_password':'changed-test-123','confirm_password':'changed-test-123'}
+    assert (await client.post('/api/v1/auth/ui/password',headers=vh,json=change)).status_code==200
+    assert (await client.get('/api/v1/logs',headers=vh)).status_code==401
     vh=await headers(db,'restricted')
     assert (await client.get('/api/v1/logs',headers=vh)).status_code==200
     assert (await client.get('/api/v1/auth/ui/users',headers=vh)).status_code==403

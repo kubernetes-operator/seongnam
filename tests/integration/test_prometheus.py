@@ -16,7 +16,7 @@ pytestmark = pytest.mark.skipif(
 @pytest.mark.asyncio
 async def test_prometheus_reachable():
     from collector.os_collector import PrometheusCollector
-    col = PrometheusCollector()
+    col = PrometheusCollector(prometheus_url=PROMETHEUS_URL)
     result = await col.query("up")
     assert isinstance(result, dict)
 
@@ -24,7 +24,7 @@ async def test_prometheus_reachable():
 @pytest.mark.asyncio
 async def test_prometheus_cpu_query():
     from collector.os_collector import PrometheusCollector
-    col = PrometheusCollector()
+    col = PrometheusCollector(prometheus_url=PROMETHEUS_URL)
     result = await col.query('100 - (avg by(instance) (rate(node_cpu_seconds_total{mode="idle"}[5m]))) * 100')
     assert isinstance(result, dict)
     assert len(result) > 0

@@ -62,6 +62,8 @@ def check_access(access,path,method):
         raise HTTPException(403,'관리자 권한이 필요합니다')
 
 async def summary(pool,username):
+    from api.auth import pending
+    if await pending(pool,username):return {'username':username,'mustChangePassword':True}
     access=await get_access(pool,username)
     return {'username':username,'role':access['role'],
             'pages':page_policy.effective(PROJECT,access['role'],access['pages']),
@@ -88,6 +90,7 @@ async def create(pool,username,password,role,pages):
         async with conn.transaction():
             result=await conn.fetchval('INSERT INTO users(username,password_hash,salt) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING username',username,digest,salt)
             if result is None: raise HTTPException(409,'이미 존재하는 사용자입니다')
+            await conn.execute('INSERT INTO ws_first_login VALUES ($1)',username)
             await conn.execute('INSERT INTO user_access(username,role,pages) VALUES($1,$2,$3::jsonb)',username,role,json.dumps(pages))
     return {'username':username,'role':role,'pages':pages}
 
