@@ -245,7 +245,7 @@ spec:
     spec:
       containers:
       - name: api
-        image: os-monitor-api:latest
+        image: registry.local.cloud:5000/os-monitor/api:<sha12>
         ports:
         - containerPort: 8000
         env:

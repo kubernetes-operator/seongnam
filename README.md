@@ -16,7 +16,7 @@ Loki (LogQL)         ─┴─→ Collector ─→ TimescaleDB ─→ FastAPI �
 - **로그**: 호스트 systemd journal을 전용 promtail로 Loki에 적재하고, `log_service`가 LogQL로 조회·요약·이상 시그니처 탐지 (아래 "시스템 로그 분석" 참고).
 - **분석**: 임계값 기반 위기 감지(`crisis_engine`) + Loki 로그 연계 진단, 선형회귀/이동평균 기반 예측(`predictor`).
 - **제공**: FastAPI REST API, Rich 기반 CLI, 웹 대시보드(`/ai/seoul` 기본 페이지 스타일), 일/주/월/연 리포트.
-- **배포**: Kustomize(base + dev/prod overlay) 기반 GitOps. 이미지는 이 서버에서 수동 빌드·push 후 태그를 git에 커밋하면 **ArgoCD가 자동 동기화·배포**한다 (GitHub Actions/ARC는 제거됨 — 아래 CI/CD 참고).
+- **배포**: Kustomize(base + dev/prod overlay) 기반 GitOps. 이미지는 이 서버에서 수동 빌드·push 후 feature 브랜치에서 태그를 커밋하고, 사용자 승인 후 main에 반영하면 **ArgoCD가 자동 동기화·배포**한다 (GitHub Actions/ARC는 제거됨 — 아래 CI/CD 참고).
 
 ## 모니터링 대상
 
@@ -96,7 +96,7 @@ scripts/        이미지 빌드·push 헬퍼 스크립트
 - **분석**: numpy
 - **대시보드**: Vanilla JS + 커스텀 CSS(`/ai/seoul` 기본 페이지 스타일, 라이트/다크 테마), Chart.js(게이지) — 빌드 도구 없음
 - **테스트**: pytest, pytest-asyncio, pytest-cov, httpx
-- **배포**: Docker(multi-stage), Harbor, Kustomize, ArgoCD(클러스터에 설치·가동 중)
+- **배포**: Docker(multi-stage), 내부 레지스트리(registry.local.cloud:5000), Kustomize, ArgoCD(클러스터에 설치·가동 중)
 - **인그레스**: NodePort + Gateway API(NGINX Gateway Fabric)
 
 ## API
@@ -180,7 +180,7 @@ make cov                # HTML 커버리지 리포트 (htmlcov/index.html)
 - `deploy/base` — 공통 매니페스트 (API/collector/dashboard Deployment, TimescaleDB StatefulSet, CronJob, HTTPRoute, PrometheusRule)
 - `deploy/overlays/{dev,prod}` — 환경별 Kustomize 오버레이
 - `deploy/argocd/` — ArgoCD Application(`application-prod.yaml`) + 서버 파라미터·서브패스 노출(`argocd-cmd-params-cm.yaml`, `proxy.yaml`, `httproute.yaml`, `README.md`). **ArgoCD는 클러스터에 설치·가동 중**이며 `os-monitor-prod` Application이 `deploy/overlays/prod`를 auto-sync(+selfHeal+prune)로 배포한다.
-- 이미지: Harbor(`registry.local.cloud:5000/os-monitor/{api,collector,dashboard}`)
+- 이미지: 내부 레지스트리 `registry.local.cloud:5000/os-monitor/{api,collector,dashboard}` (태그는 git sha12, `:latest` 금지)
 - ArgoCD UI: `https://test2.studiobasa.com/argocd/` (자세한 노출 구조는 `deploy/argocd/README.md`)
 
 ### 최초 배포 순서 (네임스페이스가 없는 상태에서)
@@ -201,19 +201,21 @@ kubectl create secret generic os-monitor-api-secret -n os-monitor \
 # 이미지 빌드·push (아래 CI/CD 참고 — 이 서버에서 수동 빌드)
 bash scripts/build-push-images.sh
 
-kubectl apply -k deploy/base   # 최초 1회. 이후 변경은 ArgoCD가 자동 반영
+kubectl apply -k deploy/base   # 최초 1회(랩 변경 — 승인 후). 이후 변경은 승인된 main 반영을 ArgoCD가 동기화
 ```
 
 ### 변경 배포 흐름 (ArgoCD GitOps)
 
 ```bash
-# 1) 이 서버에서 이미지 빌드·push (Harbor 로그인 필요)
-SHA=$(git rev-parse --short HEAD)
+# 1) 이 서버에서 이미지 빌드·push
+SHA=$(git rev-parse --short=12 HEAD)
 docker build -f Dockerfile.dashboard -t registry.local.cloud:5000/os-monitor/dashboard:$SHA .
 docker push registry.local.cloud:5000/os-monitor/dashboard:$SHA
 
-# 2) deploy/overlays/prod/kustomization.yaml 의 해당 이미지 newTag 를 $SHA 로 갱신·커밋·push
-# 3) ArgoCD가 자동 동기화하여 롤아웃 (auto-sync + selfHeal)
+# 2) feature 브랜치에서 deploy/overlays/prod/kustomization.yaml 의 해당 이미지 newTag 를 $SHA 로 갱신·커밋·push
+# 3) 대상·변경 내용을 요약해 사용자 승인을 받은 뒤 main에 반영
+# 4) ArgoCD가 자동 동기화하여 롤아웃 (auto-sync + selfHeal)
+# 롤백: revert 커밋을 feature 브랜치로 만들고 사용자 승인 후 main 반영
 ```
 
 `newTag`를 git SHA로 고정하므로 `:latest` 재배포 문제 없이 ArgoCD가 정확한 버전을 롤아웃한다.
@@ -221,7 +223,7 @@ docker push registry.local.cloud:5000/os-monitor/dashboard:$SHA
 ## CI/CD
 
 - **GitHub Actions는 제거되었다.** (이전 `.github/workflows/{ci,cd}.yml` + actions-runner-controller(ARC) 자체호스팅 러너 구성은 삭제됨 — 러너 스케일셋 미배포로 워크플로우가 계속 `queued`에 멈추던 문제 + 미숙지 기술 제거 요청.)
-- 현재 파이프라인: **이 서버에서 수동 이미지 빌드·push → kustomize 태그 커밋 → ArgoCD 자동 배포**. 사내 Harbor(`registry.local.cloud:5000`)는 내부망이라 외부 러너로는 접근 불가하므로 빌드는 클러스터 접근이 가능한 이 서버에서 수행한다.
+- 현재 파이프라인(**CI 없음**): **이 서버에서 `scripts/build-push-images.sh`로 이미지 빌드·push → qa 에이전트 검증 → feature 브랜치에서 kustomize 태그 커밋 → 사용자 승인 후 main 반영 → ArgoCD 동기화**. 사내 레지스트리(`registry.local.cloud:5000`)는 내부망이라 외부 러너로는 접근 불가하므로 빌드는 클러스터 접근이 가능한 이 서버에서 수행한다.
 
 ## 개발 하네스
 
@@ -246,10 +248,9 @@ docker push registry.local.cloud:5000/os-monitor/dashboard:$SHA
 | 2026-11-23 | **보안 정비** — 수집기의 노드 SSH 보완 수집 제거(`os_ssh`, asyncssh 삭제) → 코어 수·inode·uptime·프로세스 수를 Prometheus 지표로 대체하고 `os_metrics.inode_usage_ratio`/`uptime_sec` 컬럼 추가. 시크릿 GitOps 편입용 **Sealed Secrets** 구성(`deploy/sealed-secrets/`, `scripts/seal-secrets.sh`) 및 GitHub 토큰 교체 절차(`docs/security.md`) 추가. |
 
 > 하네스(에이전트/스킬) 구성 변경 이력은 `CLAUDE.md`의 변경 이력 표를 참고.
+> 2026-12-30 /ai 공통 표준 정규화(AGENTS.md·docs/STATUS.md 신설, 하네스의 Harbor·GitHub Actions 서술을 현재 절차로 정정).
 
-
-<!-- ai-standard:2026-12-22 -->
-## 최초 로그인과 개발 기준
+## 최초 로그인
 
 대시보드는 변경 양식만 표시하고 API는 로그와 지표 조회를 차단한다. API와 대시보드를 함께 갱신하며 수집기와 기존 PostgreSQL 데이터는 유지한다.
 
@@ -257,25 +258,8 @@ docker push registry.local.cloud:5000/os-monitor/dashboard:$SHA
 
 격리 환경에서 `bash /ai/web-standard/tests/first_login_services/run.sh`로 접근 제한을 점검한다. 브라우저 회귀 검사에는 같은 디렉터리의 `browser_e2e.cjs`를 사용한다.
 
-### 개발 기준
+## 개발 규칙
 
-개발 경로는 `/ai/seongnam`이다. 과거 문서의 초기화·배포 절차와 차이가 있으면 아래 내용을 신규 개발 목표로 삼되 기존 운영 설정은 유지한다. 상세 기준은 /ai/DEVELOPMENT-STANDARD.md, 조사 근거는 /ai/PROJECT-GAP-ANALYSIS.md를 참조한다.
-
-- 개발 파일은 /ai 아래 해당 프로젝트의 기존 경로에서 관리한다. 별칭·remote를 대조해 중복 체크아웃을 만들지 않는다.
-- Kubernetes 배포 단위에 Helm Chart와 환경별 values를 제공한다. 추가 구성과 일반 앱은 Argo CD로 관리하고 Chart·values·Application·ApplicationSet 등 배포 원본은 Gitea에서 버전 관리한다.
-- 접근이 제한된 초기 설정 환경에서만 신규 로컬 관리자를 공통 초기 정책에 따라 생성한다. 기존 계정·비밀번호를 재설정하지 않는다. 최초 로그인 시 변경을 강제하고 완료 전 일반 화면 및 업무 API를 서버에서 차단한다. 외부 IdP 전용 서비스에 별도 로컬 계정을 만들지 않는다.
-- 웹은 /ai/web-standard의 메뉴·로그인·로그아웃·계정 관리·비밀번호 변경·테마를 재사용한다. 공통 기능을 개별 구현하거나 생성물을 직접 수정하지 않는다.
-- 실제 인증정보는 문서·소스·로그·values에 남기지 않는다. 기존 이력과 보안 제약을 유지한다. 이 표준은 배포나 계정 변경의 실행 승인이 아니다.
-
-### 현재 구현과 미완료 작업
-
-클러스터 노드의 기반 OS 관측 — OS 지표 수집·분석·예측, 대시보드 및 이벤트 조회. 초기 OS 수집 이후 SSH 의존 제거·Prometheus 지표 보완·좀비 프로세스 0 처리 수정.
-
-Helm 미적용 · Argo CD 자동 동기화 · Gitea 미적용 · 최초 로그인 변경 강제 구현 · Web Standard 적용 완료
-
-- [ ] 수집기·API·대시보드 설정을 분리하고 변경 전 로그·지표 조회 차단과 0·결측값 구분을 회귀 검사한다.
-- [x] 신규 로컬 계정의 변경 의무, 변경 전 접근 차단, 변경 후 재로그인을 격리 환경에서 검증했다.
-- [ ] deploy/helm에서 앱 차트를 완성하고 환경별 렌더 결과와 기존 배포의 동등성을 검사한다.
-- [ ] 승인된 Gitea에 배포 원본을 버전 관리하고 deploy/argocd의 소스·revision·values를 연결해 렌더 및 동기화 차이를 검증한다.
-- [ ] 공통 UI 갱신 후 계정·페이지 권한 및 테마 회귀를 확인한다.
-<!-- /ai-standard -->
+- 프로젝트 규칙: [AGENTS.md](AGENTS.md)
+- 현재 상태·다음 작업: [docs/STATUS.md](docs/STATUS.md)
+- 공통 규칙: [/ai/CLAUDE.md](/ai/CLAUDE.md)

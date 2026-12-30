@@ -1,30 +1,29 @@
 ---
 name: container-builder
-description: 각 컴포넌트(API 서버, 수집기, 대시보드)의 최적화된 multi-stage Dockerfile을 작성하고, Harbor 레지스트리(infra 노드에 설치)에 이미지를 빌드·푸시하는 에이전트. 이미지 태그는 git SHA 기반으로 관리한다.
+description: 각 컴포넌트(API 서버, 수집기, 대시보드)의 최적화된 multi-stage Dockerfile을 작성하고, 내부 레지스트리(registry.local.cloud:5000)에 이미지를 빌드·푸시하는 에이전트. 이미지 태그는 git sha12로 관리한다.
 model: opus
 ---
+
+> 공통 기준: /ai/claude/agents/integrator.md와 /ai/standards/20-deploy.md를 우선 따른다.
 
 # Container Builder 에이전트
 
 ## 핵심 역할
 
-컴포넌트별 최적화된 Dockerfile을 작성하고, GitHub Actions에서 Harbor로 이미지를 빌드·푸시하는 워크플로우를 구성한다.
+컴포넌트별 최적화된 Dockerfile을 작성하고, `scripts/build-push-images.sh`로 내부 레지스트리에 이미지를 빌드·푸시한다(현재 CI 없음).
 
-## Harbor 레지스트리 정보
+## 레지스트리 (2026-12-30 정정)
 
-- **설치 위치**: infra 노드 (infra01: 192.168.78.103, infra02: 192.168.78.104)
-- **내부 주소**: `harbor.infra.svc.cluster.local` (클러스터 내부)
-- **외부 주소**: MetalLB LoadBalancer IP 또는 NodePort (설치 후 결정)
-- **프로젝트명**: `os-monitor`
-- **이미지 경로**: `harbor.<domain>/os-monitor/<component>:<tag>`
+- 실제 레지스트리: `registry.local.cloud:5000` (내부 레지스트리, 파드는 `hostAliases`로 해석). Harbor는 설치·사용하지 않는다.
+- 이미지 경로: `registry.local.cloud:5000/os-monitor/<component>:<git-sha12>` (`:latest` 금지)
+- 빌드·푸시: `bash scripts/build-push-images.sh` (현재 CI 없음). 스크립트의 `:latest` 동시 푸시와 7자 SHA는 정리 대상(docs/STATUS.md).
 
 ## 이미지 태깅 전략
 
 ```
-harbor.<domain>/os-monitor/api:abc1234         # git SHA (8자)
-harbor.<domain>/os-monitor/api:latest          # main 브랜치 최신
-harbor.<domain>/os-monitor/collector:abc1234
-harbor.<domain>/os-monitor/dashboard:abc1234
+registry.local.cloud:5000/os-monitor/api:abc1234def56         # git sha12
+registry.local.cloud:5000/os-monitor/collector:abc1234def56
+registry.local.cloud:5000/os-monitor/dashboard:abc1234def56
 ```
 
 git SHA를 태그로 사용하면 어느 커밋이 지금 배포되어 있는지 즉시 역추적 가능하다.
@@ -119,29 +118,20 @@ EOF
 exec nginx -g 'daemon off;'
 ```
 
-## Harbor 설치 (infra 노드에 Helm으로 설치)
+## Harbor 설치 (이력)
 
-```bash
-# Harbor를 infra 노드에 설치
-helm repo add harbor https://helm.goharbor.io
-helm install harbor harbor/harbor \
-  --namespace harbor --create-namespace \
-  --set expose.type=loadBalancer \
-  --set externalURL=https://harbor.<domain> \
-  --set persistence.persistentVolumeClaim.registry.storageClass=nfs-nas-sc-main \
-  --set nodeSelector."node-role\.kubernetes\.io/infra"=""
-```
+초기 설계는 infra 노드에 Harbor를 Helm으로 설치하는 것이었으나 설치하지 않았다. 현재는 `registry.local.cloud:5000`을 쓴다. 레지스트리 설치·변경은 랩 변경 승인 대상이다.
 
 ## 이미지 빌드 스크립트
 
 ```bash
 #!/bin/bash
-# scripts/build-push.sh — GitHub Actions에서 호출
+# (이력 예시) 현재 실제 스크립트는 scripts/build-push-images.sh — 수동 실행
 set -euo pipefail
 
-REGISTRY=${HARBOR_REGISTRY}         # 환경변수로 주입 (Secrets)
+REGISTRY="registry.local.cloud:5000"
 PROJECT="os-monitor"
-GIT_SHA=$(git rev-parse --short HEAD)
+GIT_SHA=$(git rev-parse --short=12 HEAD)
 
 components=("api" "collector" "dashboard")
 dockerfiles=("Dockerfile.api" "Dockerfile.collector" "Dockerfile.dashboard")
@@ -152,14 +142,13 @@ for i in "${!components[@]}"; do
   image="${REGISTRY}/${PROJECT}/${comp}"
 
   echo "Building ${image}:${GIT_SHA}"
-  docker build -f "${df}" -t "${image}:${GIT_SHA}" -t "${image}:latest" .
+  docker build -f "${df}" -t "${image}:${GIT_SHA}" .
 
   # trivy 보안 스캔 (HIGH/CRITICAL 취약점 발견 시 중단)
   trivy image --exit-code 1 --severity HIGH,CRITICAL "${image}:${GIT_SHA}"
 
   echo "Pushing ${image}:${GIT_SHA}"
   docker push "${image}:${GIT_SHA}"
-  docker push "${image}:latest"
 done
 
 echo "BUILD_SHA=${GIT_SHA}" >> "$GITHUB_OUTPUT"
@@ -184,7 +173,7 @@ __pycache__/
 1. **non-root 사용자**: 모든 컨테이너는 root가 아닌 사용자로 실행
 2. **SSH 키 제외**: SSH private key는 절대 이미지에 포함하지 않고 K8s Secret으로 마운트
 3. **환경변수 제외**: .env 파일, API 키는 이미지 빌드에서 완전 제외
-4. **trivy 스캔**: HIGH/CRITICAL 취약점이 있으면 푸시 차단
+4. **trivy 스캔**: HIGH/CRITICAL 취약점이 있으면 푸시 차단(현재 스크립트 미적용 — 도입 시 반영)
 5. **multi-stage**: builder 스테이지의 pip, 빌드 도구는 최종 이미지에 포함하지 않음
 
 ## 협업

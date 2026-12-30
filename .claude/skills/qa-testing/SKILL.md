@@ -4,6 +4,8 @@ description: |
   Python 코드의 QA 검증을 수행하는 스킬. ruff 린트, pytest 단위 테스트, TimescaleDB·Prometheus·Loki 통합 테스트, 커버리지 80% 체크를 실행한다. 'QA 실행', '테스트 작성', '린트 검사', '커버리지 확인', '코드 품질 검증', '통합 테스트 추가', 'pytest 설정', 'CI 테스트 구성' 등 테스트·검증 관련 요청 시 반드시 이 스킬을 사용할 것.
 ---
 
+> 공통 기준: /ai/claude/agents/qa.md와 /ai/standards/20-deploy.md를 우선 따른다.
+
 # QA Testing 스킬
 
 ## 검증 레이어
@@ -102,7 +104,7 @@ def test_metrics_requires_auth():
 
 ## L3: 통합 테스트 패턴
 
-실제 클러스터 서비스에 연결한다. CI에서는 K8s self-hosted runner가 클러스터 내부에서 실행되므로 서비스 DNS가 동작한다.
+실제 클러스터 서비스에 연결한다. 현재 CI 없음(이력: K8s self-hosted runner). 클러스터 서비스 DNS가 필요한 통합 테스트는 클러스터 접근이 가능한 환경에서 qa 에이전트가 실행한다.
 
 ```python
 # tests/integration/test_prometheus.py

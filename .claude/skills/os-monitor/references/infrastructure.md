@@ -83,18 +83,18 @@ TimescaleDB PVC는 `nfs-nas-sc-main` 사용.
 
 | 컴포넌트 | 설치 위치 | 목적 |
 |---------|---------|------|
-| Harbor | infra 노드 (infra01/02) | 컨테이너 이미지 레지스트리 |
+| Harbor | (이력, 미설치) | 실제 레지스트리는 registry.local.cloud:5000 |
 | ArgoCD | infra 노드 또는 worker | GitOps 배포 자동화 |
 | TimescaleDB | worker (StatefulSet) | 장기 메트릭 저장소 |
-| GitHub Actions Runner | worker | CI 빌드 실행 |
+| GitHub Actions Runner | (이력, 2026-07-24 제거) | 현재 CI 없음 — scripts/build-push-images.sh |
 
 ## Git / GitHub 정보
 
 - **원격 저장소**: https://github.com/kubernetes-operator/seongnam.git
 - **로컬 경로**: /ai/seongnam
-- **사용자**: kwlee (blackrusiper@gmail.com)
-- **현재 브랜치**: main
-- **push 권한**: 자격증명 이미 구성됨 (직접 push 가능)
+- **사용자**: 로컬 git 설정 사용
+- **브랜치**: 작업은 `feature/*`에서 한다
+- **push 권한**: `feature/*` push만 자유. main 반영(= Argo CD 배포)은 사용자 승인 후
 
 GitOps 저장소 구조 (동일 repo 내 deploy/ 디렉토리 사용):
 ```
@@ -105,5 +105,5 @@ seongnam/
 │   └── overlays/
 │       ├── dev/
 │       └── prod/
-└── .github/workflows/  # GitHub Actions
+└── scripts/build-push-images.sh  # 이미지 빌드·푸시(현재 CI 없음, .github/ 없음)
 ```

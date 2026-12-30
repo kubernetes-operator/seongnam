@@ -4,6 +4,8 @@ description: |
   ArgoCD를 Kubernetes 클러스터에 설치하고, Kustomize 기반 GitOps 저장소 구조를 설계하며, ArgoCD Application CR을 생성하는 스킬. 'ArgoCD 설치', 'GitOps 구성', 'Kustomize 오버레이', 'deploy 디렉토리 구성', '자동 배포 설정', 'ArgoCD Application 생성', 'GitOps 저장소 구조', '이미지 태그 kustomize 업데이트', '롤백 설정', 'selfHeal 설정' 등 GitOps·배포 자동화 관련 요청 시 반드시 이 스킬을 사용할 것.
 ---
 
+> 공통 기준: /ai/claude/agents/integrator.md와 /ai/standards/20-deploy.md를 우선 따른다.
+
 # ArgoCD GitOps 스킬
 
 ## GitOps 저장소 구조
@@ -147,14 +149,14 @@ resources:
 # CD 워크플로우에서 git SHA로 자동 업데이트됨
 images:
   - name: os-monitor/api
-    newName: harbor.<domain>/os-monitor/api
-    newTag: abc1234
+    newName: registry.local.cloud:5000/os-monitor/api
+    newTag: "<sha12>"
   - name: os-monitor/collector
-    newName: harbor.<domain>/os-monitor/collector
-    newTag: abc1234
+    newName: registry.local.cloud:5000/os-monitor/collector
+    newTag: "<sha12>"
   - name: os-monitor/dashboard
-    newName: harbor.<domain>/os-monitor/dashboard
-    newTag: abc1234
+    newName: registry.local.cloud:5000/os-monitor/dashboard
+    newTag: "<sha12>"
 
 patches:
   - path: patch-replicas-prod.yaml
@@ -191,8 +193,8 @@ resources:
 
 images:
   - name: os-monitor/api
-    newName: harbor.<domain>/os-monitor/api
-    newTag: latest
+    newName: registry.local.cloud:5000/os-monitor/api
+    newTag: "<sha12>"
 
 patches:
   - path: patch-replicas-dev.yaml
@@ -200,12 +202,15 @@ patches:
 
 ---
 
-## Harbor imagePullSecret 생성
+## Harbor imagePullSecret 생성 (이력)
+
+> 현재 매니페스트는 imagePullSecret을 쓰지 않는다(`registry.local.cloud:5000`, `hostAliases`). 아래는 초기 Harbor 설계 이력이며, 시크릿 생성은 사용자가 직접 한다.
+
 
 ```bash
 # 코드에 포함하지 않고 kubectl로 직접 생성
 kubectl create secret docker-registry harbor-registry-secret \
-  --docker-server=harbor.<domain> \
+  --docker-server=registry.local.cloud:5000 \
   --docker-username=<user> \
   --docker-password=<pass> \
   -n os-monitor
@@ -231,7 +236,7 @@ kubectl get deployment os-monitor-api -n os-monitor \
   -o jsonpath='{.spec.template.spec.containers[0].image}'
 
 # ArgoCD CLI
-argocd app sync os-monitor-prod
+argocd app sync os-monitor-prod   # 랩 변경: 클러스터·대상·내용 요약 후 사용자 승인
 argocd app status os-monitor-prod
 ```
 
@@ -240,11 +245,12 @@ argocd app status os-monitor-prod
 ## 롤백 전략
 
 ```bash
-# 방법 1: Git 리버트 → CI/CD 자동 재배포 (권장)
-git revert HEAD && git push origin main
+# 방법 1: Git 리버트 (권장) — feature 브랜치 → 사용자 승인 → main 반영 → Argo CD 동기화
+# revert 커밋을 feature 브랜치로 만들고 사용자 승인 후 main 반영
+git switch -c feature/revert-<slug> main && git revert <commit> && git push -u origin feature/revert-<slug>
 
 # 방법 2: ArgoCD CLI로 특정 revision으로 롤백
-argocd app rollback os-monitor-prod <revision-id>
+argocd app rollback os-monitor-prod <revision-id>   # 랩 변경: 클러스터·대상·내용 요약 후 사용자 승인
 ```
 
 ---

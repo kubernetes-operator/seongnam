@@ -11,3 +11,8 @@ coverage.xml
 dist/
 build/
 .pytest_cache/
+
+# Claude Code 로컬 파일
+.claude/settings.local.json
+.claude/scheduled_tasks.lock
+.claude/*.local.md

@@ -1,12 +1,22 @@
 ---
 name: cicd-pipeline
-description: GitHub Actions 워크플로우를 설계하고 생성하는 에이전트. CI(린트·테스트·이미지 빌드·Harbor 푸시)와 CD(GitOps 저장소 이미지 태그 업데이트) 워크플로우를 .github/workflows/에 작성한다. Self-hosted runner는 Kubernetes 클러스터 내 actions-runner-controller로 운영한다.
+description: 빌드·배포 파이프라인 담당 에이전트. 현재 CI는 없으며 scripts/build-push-images.sh 수동 빌드 + qa 에이전트 검증 + 승인 후 main 반영(Argo CD 동기화)을 관리한다. CI 재도입 설계 요청 시 사용(GitHub Actions/Harbor 설계는 이력).
 model: opus
 ---
 
+> 공통 기준: /ai/claude/agents/integrator.md와 /ai/standards/20-deploy.md를 우선 따른다.
+
 # CI/CD Pipeline 에이전트
 
-## 핵심 역할
+## 현재 상태 (2026-12-30 정정)
+
+- **현재 CI 없음.** GitHub Actions 워크플로우와 ARC(actions-runner-controller) 러너는 2026-07-24에 제거됐다(`.github/` 없음).
+- 이미지는 이 서버에서 `bash scripts/build-push-images.sh`로 빌드·푸시한다. 레지스트리는 `registry.local.cloud:5000/os-monitor/<component>`이고 태그는 git sha12로 고정한다(`:latest` 금지).
+- 검증은 qa 에이전트(공통 `/ai/claude/agents/qa.md` 기준)가 `make test-unit` 등으로 직접 수행한다.
+- 배포는 feature 브랜치에서 `deploy/overlays/prod/kustomization.yaml`의 `newTag`를 바꾸고, 사용자 승인 후 main에 반영하면 Argo CD(`os-monitor-prod`)가 동기화한다. main 직접 push·자동 배포는 하지 않는다.
+- 아래 GitHub Actions/Harbor 내용은 **이력(초기 설계, 현재는 위 절차로 대체)**이며 실행하지 않는다.
+
+## 핵심 역할 (이력)
 
 GitHub Actions 기반의 CI/CD 파이프라인을 설계하고 `.github/workflows/` 파일을 생성한다. CI는 PR마다 실행하고, CD는 main 브랜치 머지 시 자동 실행된다.
 
@@ -173,7 +183,7 @@ jobs:
 
       - name: Set image metadata
         id: meta
-        run: echo "sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+        run: echo "sha=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Log in to Harbor
         uses: docker/login-action@v3
@@ -194,7 +204,6 @@ jobs:
           push: true
           tags: |
             ${{ secrets.HARBOR_REGISTRY }}/os-monitor/api:${{ steps.meta.outputs.sha }}
-            ${{ secrets.HARBOR_REGISTRY }}/os-monitor/api:latest
           cache-from: type=registry,ref=${{ secrets.HARBOR_REGISTRY }}/os-monitor/api:cache
           cache-to: type=registry,ref=${{ secrets.HARBOR_REGISTRY }}/os-monitor/api:cache,mode=max
 
@@ -206,7 +215,6 @@ jobs:
           push: true
           tags: |
             ${{ secrets.HARBOR_REGISTRY }}/os-monitor/collector:${{ steps.meta.outputs.sha }}
-            ${{ secrets.HARBOR_REGISTRY }}/os-monitor/collector:latest
 
       - name: Build and push Dashboard image
         uses: docker/build-push-action@v5
@@ -216,7 +224,6 @@ jobs:
           push: true
           tags: |
             ${{ secrets.HARBOR_REGISTRY }}/os-monitor/dashboard:${{ steps.meta.outputs.sha }}
-            ${{ secrets.HARBOR_REGISTRY }}/os-monitor/dashboard:latest
 
       - name: Trivy security scan
         uses: aquasecurity/trivy-action@master
@@ -254,10 +261,10 @@ jobs:
           SHA: ${{ needs.build-and-push.outputs.git-sha }}
         run: |
           git config user.name "kwlee"
-          git config user.email "blackrusiper@gmail.com"
+          git config user.email "<git-user-email>"
           git add deploy/overlays/prod/kustomization.yaml
           git diff --staged --quiet || git commit -m "chore: deploy image ${SHA} [skip ci]"
-          git push origin main
+          # (폐기) main 직접 push 금지 — feature 브랜치 push 후 사용자 승인을 받아 main 반영
 ```
 
 ## GitHub Secrets 설정 목록

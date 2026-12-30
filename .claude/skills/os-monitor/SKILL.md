@@ -276,13 +276,15 @@ os-collector를 구현한다.
 - `.dockerignore` — .git, tests, .env*, _workspace 제외
 - `deploy/nginx.conf` — SPA 폴백 + 정적 캐시 설정
 - `deploy/entrypoint.sh` — API_BASE_URL을 env.js에 기록
-- `scripts/build-push.sh` — trivy 스캔 포함 빌드·푸시 스크립트
+- `scripts/build-push-images.sh` — 빌드·푸시 스크립트(수동, registry.local.cloud:5000, sha12 태그)
 
 **산출물**: `_workspace/10_dockerfiles/`
 
 ---
 
-## Phase 11: GitHub Actions CI/CD 워크플로우
+## Phase 11: GitHub Actions CI/CD 워크플로우 (이력 — 현재 CI 없음)
+
+> 2026-07-24 GitHub Actions/ARC 제거. 현재는 `scripts/build-push-images.sh` 수동 빌드 + qa 에이전트 검증 + 사용자 승인 후 main 반영(Argo CD 동기화)이다. 이 Phase는 사용자가 CI 재도입을 요청할 때만 실행한다.
 
 **실행 모드**: 서브 에이전트 (순차)
 
@@ -290,7 +292,7 @@ os-collector를 구현한다.
 
 `github-actions` 스킬 참조:
 - `.github/workflows/ci.yml` — PR 트리거: lint → unit tests → integration tests (경고) → docker build check
-- `.github/workflows/cd.yml` — main 머지 트리거: Harbor 빌드+push → deploy/ 이미지 태그 업데이트 → git commit [skip ci]
+- `.github/workflows/cd.yml` — main 머지 트리거: 레지스트리 빌드+push → deploy/ 이미지 태그 업데이트 → git commit [skip ci]
 - ARC(actions-runner-controller) 설치 명령 문서화
   - arc-systems namespace에 컨트롤러
   - arc-runners namespace에 runner scale set (min:1, max:5)
@@ -310,12 +312,12 @@ os-collector를 구현한다.
 
 `argocd-gitops` 스킬 참조:
 - `deploy/base/` — 전체 K8s 매니페스트 (namespace, timescaledb, api, collector, dashboard, cronjobs)
-- `deploy/overlays/prod/kustomization.yaml` — 이미지 태그 관리 (CD에서 자동 업데이트)
+- `deploy/overlays/prod/kustomization.yaml` — 이미지 태그 관리(sha12, feature 브랜치에서 갱신 후 승인 받아 main 반영)
 - `deploy/overlays/prod/patch-replicas-prod.yaml` — API, Dashboard replicas: 2
-- `deploy/overlays/dev/kustomization.yaml` — latest 태그, replicas: 1
+- `deploy/overlays/dev/kustomization.yaml` — sha12 태그(:latest 금지), replicas: 1
 - `deploy/argocd/application-prod.yaml` — ArgoCD Application CR (automated.prune+selfHeal)
 - ArgoCD 설치 명령 문서화 (infra 노드 nodeSelector)
-- Harbor imagePullSecret 생성 명령 (`kubectl create secret docker-registry`)
+- (이력) Harbor imagePullSecret — 현재 레지스트리 registry.local.cloud:5000은 사용하지 않음
 
 **산출물**: `_workspace/12_gitops/`
 
@@ -334,8 +336,8 @@ os-collector를 구현한다.
 | cli-interface | CLI 표 출력 | cli-table |
 | dashboard | 웹 대시보드 | web-dashboard |
 | qa | 코드 품질 검증 | qa-testing |
-| container-builder | Dockerfile + Harbor | dockerfile-builder |
-| cicd-pipeline | GitHub Actions | github-actions |
+| container-builder | Dockerfile + registry.local.cloud:5000 | dockerfile-builder |
+| cicd-pipeline | 빌드·배포 절차(현재 CI 없음) | github-actions |
 | gitops-manager | ArgoCD + Kustomize | argocd-gitops |
 
 ---

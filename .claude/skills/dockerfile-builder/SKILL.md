@@ -1,8 +1,10 @@
 ---
 name: dockerfile-builder
 description: |
-  컴포넌트별 최적화된 multi-stage Dockerfile을 작성하고, Harbor 레지스트리 이미지 빌드·푸시 스크립트를 생성하는 스킬. 'Dockerfile 작성', '컨테이너 이미지 빌드', 'Harbor 푸시', 'multi-stage 빌드', '컨테이너화', 'Docker 이미지 최적화', '.dockerignore 생성', 'trivy 보안 스캔', 'Harbor 설치' 등 컨테이너 이미지 관련 요청 시 반드시 이 스킬을 사용할 것.
+  컴포넌트별 최적화된 multi-stage Dockerfile을 작성하고, 내부 레지스트리(registry.local.cloud:5000) 이미지 빌드·푸시 스크립트를 관리하는 스킬. 'Dockerfile 작성', '컨테이너 이미지 빌드', 'Harbor 푸시', 'multi-stage 빌드', '컨테이너화', 'Docker 이미지 최적화', '.dockerignore 생성', 'trivy 보안 스캔', 'Harbor 설치' 등 컨테이너 이미지 관련 요청 시 반드시 이 스킬을 사용할 것.
 ---
+
+> 공통 기준: /ai/claude/agents/integrator.md와 /ai/standards/20-deploy.md를 우선 따른다.
 
 # Dockerfile Builder 스킬
 
@@ -143,8 +145,7 @@ _workspace/
 ## 이미지 태깅 전략
 
 ```
-harbor.<domain>/os-monitor/api:abc1234     # git SHA (8자) — 배포 커밋 역추적
-harbor.<domain>/os-monitor/api:latest      # main 브랜치 최신
+registry.local.cloud:5000/os-monitor/api:abc1234def56     # git sha12 — 배포 커밋 역추적 (:latest 금지)
 ```
 
 git SHA를 태그로 쓰면 `kubectl get deployment -o jsonpath=...`로 배포된 커밋을 즉시 확인할 수 있다.
@@ -155,12 +156,12 @@ git SHA를 태그로 쓰면 `kubectl get deployment -o jsonpath=...`로 배포�
 
 ```bash
 #!/bin/bash
-# scripts/build-push.sh
+# (예시) 현재 실제 스크립트는 scripts/build-push-images.sh — 수동 실행, 현재 CI 없음
 set -euo pipefail
 
-REGISTRY=${HARBOR_REGISTRY}    # GitHub Secret에서 주입
+REGISTRY="registry.local.cloud:5000"
 PROJECT="os-monitor"
-GIT_SHA=$(git rev-parse --short HEAD)
+GIT_SHA=$(git rev-parse --short=12 HEAD)
 
 declare -A DOCKERFILES=(
   ["api"]="Dockerfile.api"
@@ -173,14 +174,12 @@ for comp in "${!DOCKERFILES[@]}"; do
   image="${REGISTRY}/${PROJECT}/${comp}"
 
   docker build -f "${df}" \
-    -t "${image}:${GIT_SHA}" \
-    -t "${image}:latest" .
+    -t "${image}:${GIT_SHA}" .
 
   # HIGH/CRITICAL 취약점 있으면 중단
   trivy image --exit-code 1 --severity HIGH,CRITICAL "${image}:${GIT_SHA}"
 
   docker push "${image}:${GIT_SHA}"
-  docker push "${image}:latest"
   echo "✓ ${image}:${GIT_SHA}"
 done
 
@@ -189,18 +188,9 @@ echo "BUILD_SHA=${GIT_SHA}" >> "${GITHUB_OUTPUT:-/dev/null}"
 
 ---
 
-## Harbor 설치 (infra 노드)
+## 레지스트리 (2026-12-30 정정)
 
-```bash
-helm repo add harbor https://helm.goharbor.io
-helm install harbor harbor/harbor \
-  --namespace harbor --create-namespace \
-  --set expose.type=loadBalancer \
-  --set persistence.persistentVolumeClaim.registry.storageClass=nfs-nas-sc-main \
-  --set nodeSelector."node-role\.kubernetes\.io/infra"=""
-```
-
-Harbor 설치 후 외부 주소를 확인하여 `HARBOR_REGISTRY` GitHub Secret에 등록한다.
+Harbor 설치는 이력(초기 설계, 미설치)이다. 실제 레지스트리는 `registry.local.cloud:5000`이며 GitHub Secret 등록은 필요 없다.
 
 ---
 
@@ -209,5 +199,5 @@ Harbor 설치 후 외부 주소를 확인하여 `HARBOR_REGISTRY` GitHub Secret�
 1. **non-root**: 모든 컨테이너는 `appuser`로 실행
 2. **SSH 키 분리**: 이미지에 절대 포함 금지 — K8s Secret으로 마운트
 3. **secrets 분리**: .env 파일, API 키는 이미지 빌드에서 완전 제외 (.dockerignore)
-4. **trivy 스캔**: HIGH/CRITICAL 취약점 발견 시 Harbor 푸시 차단
+4. **trivy 스캔**: HIGH/CRITICAL 취약점 발견 시 푸시 차단(현재 스크립트 미적용)
 5. **multi-stage**: builder 스테이지의 pip, 빌드 도구는 최종 이미지에 미포함
